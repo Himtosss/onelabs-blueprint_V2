@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>One Labs | 內部執行手冊 v5.6</title>
+    <!-- 資源載入 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Noto+Sans+TC:wght@300;500;900&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --primary: #10b981;
+            --primary-glow: rgba(16, 185, 129, 0.4);
+            --slate-950: #020617;
+            --font-main: 'Noto Sans TC', sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+        }
+
+        /* 基礎佈局 */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: var(--font-main); 
+            background-color: var(--slate-950);
+            color: #f1f5f9;
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Three.js 背景容器 */
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            pointer-events: none;
+            background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+        }
+
+        /* 應用主結構 */
+        .app-layout {
+            position: relative;
+            z-index: 10;
+            display: flex;
+            height: 100vh;
+            flex-direction: column;
+        }
+        @media (min-width: 1024px) {
+            .app-layout { flex-direction: row; }
+        }
+
+        /* 側邊導航欄 */
+        .sidebar {
+            width: 100%;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(40px);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            z-index: 50;
+        }
+        @media (min-width: 1024px) {
+            .sidebar { 
+                width: 20rem; 
+                height: 100vh; 
+                border-bottom: none; 
+                border-right: 1px solid rgba(255, 255, 255, 0.05); 
+            }
+        }
+
+        /* 內容滾動區與底部防禦 */
+        .scroll-root {
+            flex: 1;
+            overflow-y: auto;
+            scroll-behavior: smooth;
+            padding-bottom: 28rem; 
+        }
+
+        /* 標題與字體比例 */
+        .h-hero {
+            font-size: clamp(2rem, 7vw, 4.5rem);
+            line-height: 1;
+            font-weight: 900;
+            letter-spacing: -0.04em;
+            text-transform: uppercase;
+        }
+        .h-sub {
+            font-size: clamp(0.9rem, 2.2vw, 1.3rem);
+            font-weight: 300;
+            color: #94a3b8;
+            line-height: 1.5;
+            border-left: 4px solid var(--primary);
+            padding-left: 1.2rem;
+        }
+
+        /* 詳解彈窗 (Modal) */
+        #detail-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            background: rgba(2, 6, 23, 0.95);
+            backdrop-filter: blur(25px);
+            display: none;
+            opacity: 0;
+            transition: opacity 0.4s ease;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+        }
+        #detail-modal.active { display: flex; opacity: 1; }
+
+        .modal-card {
+            background: rgba(15, 23, 42, 0.8);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            max-width: 900px;
+            width: 100%;
+            max-height: 85vh;
+            overflow-y: auto;
+            border-radius: 3rem;
+            padding: 4rem;
+            position: relative;
+            box-shadow: 0 50px 100px rgba(0,0,0,0.8);
+        }
+
+        /* 底部操控島 */
+        .action-dock {
+            position: fixed;
+            bottom: 2rem;
+            left: 50%;
+            transform: translateX(-50%);
+            width: calc(100% - 4rem);
+            max-width: 850px;
+            z-index: 40;
+            pointer-events: none;
+        }
+        @media (min-width: 1024px) {
+            .action-dock { left: calc(50% + 10rem); }
+        }
+        .dock-ui {
+            pointer-events: auto;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(30px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 1.25rem 2rem;
+            border-radius: 2.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+
+        .text-mono { font-family: var(--font-mono); }
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+
+        .section-view { display: none; opacity: 0; }
+        .section-view.active { display: block; animation: fadeInSlide 0.6s forwards; }
+        @keyframes fadeInSlide {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .nav-link { transition: all 0.3s ease; border-left: 3px solid transparent; }
+        .nav-link.active {
+            color: var(--primary);
+            background: rgba(16, 185, 129, 0.08);
+            border-left: 3px solid var(--primary);
+        }
+        
+        /* 移動端選單毛玻璃底層 */
+        #mobile-overlay {
+            background: rgba(2, 6, 23, 0.8);
+            backdrop-filter: blur(40px);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div class="app-layout">
+        
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar flex flex-col">
+            <div class="p-8 border-b border-white/5">
+                <div class="flex items-center gap-3 mb-2">
+                    <div class="w-10 h-10 bg-emerald-500 rounded-xl flex items-center justify-center text-white shadow-xl shadow-emerald-500/20">
+                        <i data-lucide="terminal" class="w-6 h-6"></i>
+                    </div>
+                    <h1 class="text-xl font-black text-white tracking-tighter">ONE LABS</h1>
+                </div>
+                <p class="text-[8px] text-emerald-500 font-black tracking-[0.5em] uppercase text-mono opacity-60">Ops Manual // v5.6</p>
+            </div>
+            
+            <div id="sidebar-nav" class="flex-1 p-4 space-y-1 overflow-y-auto hidden lg:block">
+                <!-- 由 JS 注入 -->
+            </div>
+
+            <div class="p-8 mt-auto hidden lg:block border-t border-white/5 bg-black/20">
+                <p class="text-[9px] font-bold text-slate-500 uppercase tracking-widest text-mono mb-2">Security: Internal Only</p>
+                <div id="nav-progress" class="w-full h-0.5 bg-white/5 rounded-full overflow-hidden">
+                    <div id="progress-bar" class="h-full bg-emerald-500 w-1/4 shadow-[0_0_10px_#10b981]"></div>
+                </div>
+            </div>
+
+            <button id="mobile-toggle" class="lg:hidden absolute top-10 right-8 text-white transition-transform active:scale-90"><i data-lucide="menu"></i></button>
+        </aside>
+
+        <!-- Main View Area -->
+        <main class="scroll-root" id="scroll-target">
+            <div id="content-anchor" class="max-w-4xl mx-auto px-8 py-20 lg:py-40">
+                <!-- 由 JS 注入 -->
+            </div>
+        </main>
+
+    </div>
+
+    <!-- Floating UI Controls -->
+    <div class="action-dock">
+        <div class="dock-ui">
+            <button id="prev-btn" class="p-4 hover:bg-white/5 rounded-2xl transition-all disabled:opacity-10 group">
+                <i data-lucide="chevron-left" class="w-6 h-6 text-slate-400 group-hover:text-emerald-500"></i>
+            </button>
+            
+            <div class="text-center px-4">
+                <span id="page-label" class="text-emerald-500 font-black text-[9px] text-mono tracking-[0.4em] uppercase">INTERNAL_LOG_01</span>
+            </div>
+
+            <button id="next-btn" class="group flex items-center gap-5 px-10 py-5 bg-emerald-500 text-black rounded-2xl font-black text-xs tracking-widest uppercase hover:bg-emerald-400 transition-all shadow-2xl">
+                Proceed <i data-lucide="arrow-right" class="w-4 h-4 group-hover:translate-x-1 transition-transform"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Depth Info Modal -->
+    <div id="detail-modal">
+        <div class="modal-card">
+            <button id="close-modal" class="absolute top-10 right-10 text-slate-400 hover:text-white transition-colors">
+                <i data-lucide="x-circle" class="w-10 h-10"></i>
+            </button>
+            <div id="modal-body" class="space-y-10">
+                <!-- 注入詳解 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 優化的毛玻璃移動端選單 -->
+    <div id="mobile-overlay" class="fixed inset-0 z-[60] hidden flex flex-col items-center justify-center p-12 overflow-y-auto">
+        <button id="close-mobile" class="absolute top-10 right-10 text-white"><i data-lucide="x" class="w-8 h-8"></i></button>
+        <div id="mobile-links" class="space-y-6 text-center w-full py-10"></div>
+    </div>
+
+    <script>
+        // --- THREE.JS BACKGROUND ---
+        let scene, camera, renderer, crystal;
+        const geometries = [
+            new THREE.IcosahedronGeometry(2, 0),
+            new THREE.TorusGeometry(1.6, 0.4, 16, 100),
+            new THREE.OctahedronGeometry(2, 0),
+            new THREE.DodecahedronGeometry(2, 0),
+            new THREE.TorusKnotGeometry(1.2, 0.3, 100, 16),
+            new THREE.SphereGeometry(2, 32, 32),
+            new THREE.BoxGeometry(2.5, 2.5, 2.5),
+            new THREE.OctahedronGeometry(2.5, 1)
+        ];
+        
+        function initThree() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            const mat = new THREE.MeshPhongMaterial({ 
+                color: 0x10b981, wireframe: true, 
+                transparent: true, opacity: 0.15,
+                emissive: 0x10b981, emissiveIntensity: 0.1
+            });
+            crystal = new THREE.Mesh(geometries[0], mat);
+            scene.add(crystal);
+
+            const light = new THREE.PointLight(0x10b981, 2.5, 50);
+            light.position.set(10, 10, 10);
+            scene.add(light);
+            scene.add(new THREE.AmbientLight(0xffffff, 0.1));
+
+            camera.position.z = 7;
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(crystal) {
+                crystal.rotation.y += 0.003;
+                crystal.rotation.x += 0.0015;
+            }
+            if(renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        function morphCore(idx) {
+            if(!crystal) return;
+            crystal.geometry.dispose();
+            crystal.geometry = geometries[idx % geometries.length];
+            crystal.scale.set(1.4, 1.4, 1.4);
+            setTimeout(() => { if(crystal) crystal.scale.set(1, 1, 1); }, 300);
+        }
+
+        // --- INTERNAL PROTOCOLS DATA ---
+        const protocols = [
+            {
+                title: "戰略定位",
+                sub: "對內共識：AI Scenarios Integrator // 效率即生命",
+                desc: "One Labs 的存在不是為了研究技術，而是為了**「消滅摩擦」**。我們將原本需要 30 天的專案量壓縮到 24 小時內產出高品質預覽。我們是商業場景的「技術加速器」。",
+                action: "對齊內部邏輯 //",
+                deep: {
+                    title: "One Labs 內部戰略白皮書",
+                    body: `
+                        <div class="space-y-8 text-slate-300">
+                            <p class="text-xl font-bold text-white uppercase tech-font">我們如何創造溢價？</p>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mt-4">
+                                <div class="p-8 bg-white/5 rounded-3xl border border-white/5 glass-card shadow-2xl">
+                                    <h5 class="text-emerald-500 font-black mb-3 uppercase tracking-widest text-[10px]">A: 減少提案損耗</h5>
+                                    <p class="text-sm opacity-80 leading-relaxed">不再依賴設計師手畫草圖。直接利用 Jason 封裝的風格模型產出 4K 成品預覽，讓阿凡在第一場會議就完成成交閉環。</p>
+                                </div>
+                                <div class="p-8 bg-white/5 rounded-3xl border border-white/5 glass-card shadow-2xl">
+                                    <h5 class="text-emerald-500 font-black mb-3 uppercase tracking-widest text-[10px]">B: 代碼資產化</h5>
+                                    <p class="text-sm opacity-80 leading-relaxed">Himtos 管控的 MaaS 庫是我們的核心資產。每個專案開發的功能都必須模組化，確保利潤率隨專案數量指數級提升。</p>
+                                </div>
+                            </div>
+                        </div>`
+                }
+            },
+            {
+                title: "當下戰力",
+                sub: "核心裝備：我們手中現有的「三大利刃」。",
+                desc: "1. **24H 戰時體系**：快速對應市場。 2. **模組化落地**：成熟功能庫直接調用。 3. **設計師級 AI 控制**：由 Lojai 把關，消滅所有低階的「AI 噪點」。",
+                action: "查看技術優勢清單 //",
+                deep: {
+                    title: "戰鬥裝備庫：現有能力詳解",
+                    body: `
+                        <ul class="space-y-10">
+                            <li class="flex gap-8 items-start">
+                                <div class="w-14 h-14 bg-emerald-500/20 text-emerald-500 rounded-2xl flex items-center justify-center shrink-0 font-black border border-emerald-500/20 shadow-inner">01</div>
+                                <div>
+                                    <h5 class="font-bold text-white mb-2 uppercase tracking-widest text-lg">24H 提案 Pipeline</h5>
+                                    <p class="text-sm opacity-70 leading-relaxed text-slate-400">這不是口號，是流程規範。從需求錄入到 PDF 方案交付，整條管線必須在 24 小時內完成至少一輪的高質量產出，以速度優勢達成商務談判的心理壓制。</p>
+                                </div>
+                            </li>
+                            <li class="flex gap-8 items-start">
+                                <div class="w-14 h-14 bg-blue-500/20 text-blue-500 rounded-2xl flex items-center justify-center shrink-0 font-black border border-blue-500/20 shadow-inner">02</div>
+                                <div>
+                                    <h5 class="font-bold text-white mb-2 uppercase tracking-widest text-lg">MaaS 模組資產庫</h5>
+                                    <p class="text-sm opacity-70 leading-relaxed text-slate-400">目前 Jason 已完成封裝：即時肖像機、動態雷達感應背景。這些模組在部署時僅需 30 分鐘調整風格 LoRA 即可商用。</p>
+                                </div>
+                            </li>
+                        </ul>`
+                }
+            },
+            {
+                title: "團隊職能",
+                sub: "角色對齊：管線中的每個齒輪都要精確咬合。",
+                desc: "阿凡 (找戰場)、Alan (定視覺)、Himtos (管架構)、Jason (造工具)、Lojai (精修品質)。",
+                action: "角色協作協議 //",
+                deep: {
+                    title: "成員職責與協作協議 (Internal Protocols)",
+                    body: `
+                        <div class="space-y-6 font-mono text-[11px] uppercase tracking-widest leading-loose text-slate-300">
+                            <div class="p-6 border border-white/5 rounded-2xl bg-white/5">
+                                <p class="text-emerald-500 font-bold mb-2 underline tracking-widest">Afan // BD & Fundraising</p>
+                                <p class="text-xs opacity-70 leading-relaxed">外部資源門衛。負責過濾低毛利需求。確保團隊始終在具備高溢價空間的場景中戰鬥。目標：對齊頂級客戶，確保資金與算力儲備。</p>
+                            </div>
+                            <div class="p-6 border border-white/5 rounded-2xl bg-white/5">
+                                <p class="text-emerald-500 font-bold mb-2 underline tracking-widest">Alan // AM & Creative Dir</p>
+                                <p class="text-xs opacity-70 leading-relaxed">需求翻譯官。負責將客戶模糊的商業目標轉化為精確的視覺 Prompt。主導美學定標，確保 AI 生成不偏離品牌 DNA。</p>
+                            </div>
+                            <div class="p-6 border border-white/5 rounded-2xl bg-white/5">
+                                <p class="text-emerald-500 font-bold mb-2 underline tracking-widest">Himtos // COO & Dev Lead</p>
+                                <p class="text-xs opacity-70 leading-relaxed">系統穩定器。管控專案 Critical Path 與算力分配。負責解決落地現場的技術 Bug，是 Pipeline 的防禦中心。</p>
+                            </div>
+                            <div class="p-6 border border-white/5 rounded-2xl bg-white/5">
+                                <p class="text-emerald-500 font-bold mb-2 underline tracking-widest">Jason // Software & AI Engineer</p>
+                                <p class="text-xs opacity-70 leading-relaxed">自動化造物主。負責封裝 ComfyUI 流程為一鍵 API。優化雲端 GPU 推理速度，開發團隊專屬的風格 LoRA 模型庫。</p>
+                            </div>
+                            <div class="p-6 border border-white/5 rounded-2xl bg-white/5">
+                                <p class="text-emerald-500 font-bold mb-2 underline tracking-widest">Lojai // AI Graphic & UIUX</p>
+                                <p class="text-xs opacity-70 leading-relaxed">視覺最後防線。執行 Inpaint 精修、超分處理與色彩校準。確保 UIUX 在交互終端呈現頂級質感，消滅所有 AI 味。</p>
+                            </div>
+                        </div>`
+                }
+            },
+            {
+                title: "執行場景",
+                sub: "戰場聚焦：我們只打產能爆發力最強的仗。",
+                desc: "1. **商場零售** (吸粉裝置) 2. **展覽/公眾** (數位藝術) 3. **產品開發** (包裝/建模模擬)。",
+                action: "執行詳解 // 實戰指南",
+                deep: {
+                    title: "實戰指南：執行場景操作清單",
+                    body: `
+                        <div class="space-y-12">
+                            <section>
+                                <h4 class="text-emerald-500 font-black text-xl mb-6 flex items-center gap-3">
+                                    <i data-lucide="shopping-cart"></i> A. 商場/零售快閃 (Mall Activation)
+                                </h4>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 text-sm">
+                                    <div class="p-8 bg-white/5 rounded-[2.5rem] border border-white/5">
+                                        <p class="font-bold text-white mb-3">關鍵產品：AI Real-time Photo Booth</p>
+                                        <p class="opacity-60 leading-relaxed text-xs">Jason 提供 TensorRT 算力支持。Lojai 預設 5 套風格 LoRA。目標：路人 3 秒完成生成 -> 掃碼轉發 IG -> 完成社交裂變。</p>
+                                    </div>
+                                    <div class="p-8 bg-white/5 rounded-[2.5rem] border border-white/5">
+                                        <p class="font-bold text-white mb-3">執行節點</p>
+                                        <p class="opacity-60 leading-relaxed text-xs">硬體需配備 4090x2 集群。Himtos 負責於施工前 48 小時完成遠程壓力測試。</p>
+                                    </div>
+                                </div>
+                            </section>
+                            <section>
+                                <h4 class="text-emerald-500 font-black text-xl mb-6 flex items-center gap-3">
+                                    <i data-lucide="monitor"></i> B. 藝術展覽數位景觀 (Digital Arts)
+                                </h4>
+                                <div class="p-8 bg-white/5 rounded-[2.5rem] text-sm border border-white/5 shadow-2xl">
+                                    <p class="font-bold text-white mb-3">技術棧：StreamDiffusion + 毫米波雷達</p>
+                                    <p class="opacity-60 leading-relaxed text-xs">不再交付死板影片。Jason 負責感應器數據串接，Alan 定義視覺演化關鍵字（如：禪意、賽博、有機）。畫面隨觀眾動作產生實時生成，降低內容製作費。</p>
+                                </div>
+                            </section>
+                        </div>`
+                }
+            },
+            {
+                title: "核心目標",
+                sub: "對內標準：快、準、美。缺一不可。",
+                desc: "我們不追求學術創新，我們追求**「商業成功」**。利潤來自於不對稱競爭。",
+                action: "質量矩陣對齊 //",
+                deep: {
+                    title: "內部質量矩陣 (KPI)",
+                    body: `
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            <div class="p-8 glass-card rounded-3xl border-t-4 border-emerald-500 shadow-2xl">
+                                <h5 class="text-white font-black mb-2 uppercase tracking-widest text-sm">快 (Velocity)</h5>
+                                <p class="text-xs opacity-60 leading-relaxed">24H 必須產出可交付 PDF 提案。阿凡負責過濾預算不明、溝通冗長的無效需求。</p>
+                            </div>
+                            <div class="p-8 glass-card rounded-3xl border-t-4 border-blue-500 shadow-2xl">
+                                <h5 class="text-white font-black mb-2 uppercase tracking-widest text-sm">準 (Precision)</h5>
+                                <p class="text-xs opacity-60 leading-relaxed">部署環境 100% 複刻開發環境。Himtos 定義每個 MaaS 模組的預檢表 (Checklist)。</p>
+                            </div>
+                            <div class="p-8 glass-card rounded-3xl border-t-4 border-rose-500 shadow-2xl">
+                                <h5 class="text-white font-black mb-2 uppercase tracking-widest text-sm">美 (Esthetics)</h5>
+                                <p class="text-xs opacity-60 leading-relaxed">Lojai 擁有最終一鍵否決權。如果產出具備明顯 AI 噪點或邏輯錯誤，嚴禁發送給客戶。</p>
+                            </div>
+                        </div>`
+                }
+            },
+            {
+                title: "戰時 SOP",
+                sub: "肌肉記憶：24 小時精確到點的工作節奏。",
+                desc: "01H 解碼 -> 08H 生成 -> 16H 封裝 -> 24H 交付。",
+                action: "完整 SOP 拆解 //",
+                deep: {
+                    title: "24H 戰鬥流程細則",
+                    body: `
+                        <div class="space-y-6 text-sm text-slate-400">
+                            <div class="flex gap-6 items-start">
+                                <span class="text-emerald-500 font-black tech-font uppercase w-20 shrink-0">01H: Decode</span>
+                                <p class="opacity-80 leading-relaxed font-medium text-slate-300">Alan 與阿凡召開 15 分鐘對齊會議。定義視覺「鉤子 (The Hook)」。Jason 同步啟動雲端算力配置。</p>
+                            </div>
+                            <div class="flex gap-6 items-start">
+                                <span class="text-emerald-500 font-black tech-font uppercase w-20 shrink-0">08H: Render</span>
+                                <p class="opacity-80 leading-relaxed font-medium text-slate-300">Jason 生成 100+ 原始樣稿。Lojai 進行視覺篩選並執行初步 LoRA 模型微調，產出 5-8 組方向圖。</p>
+                            </div>
+                            <div class="flex gap-6 items-start">
+                                <span class="text-emerald-500 font-black tech-font uppercase w-20 shrink-0">16H: Package</span>
+                                <p class="opacity-80 leading-relaxed font-medium text-slate-300">Lojai 完成超分去噪。Alan 將視覺資產封裝進 3D Mockup 提案。Himtos 核對技術規格與最終成本。</p>
+                            </div>
+                            <div class="flex gap-6 items-start">
+                                <span class="text-emerald-500 font-black tech-font uppercase w-20 shrink-0">24H: Deploy</span>
+                                <p class="opacity-80 leading-relaxed font-medium text-slate-300">發送包含 AI 動態預覽的方案。阿凡啟動首輪談判。以此速度直接擊穿客戶的心理防禦。</p>
+                            </div>
+                        </div>`
+                }
+            },
+            {
+                title: "質量標準",
+                sub: "美學防線：消滅 AI 味，保住定價權。",
+                desc: "嚴禁交付：手部崩壞、背景物理邏輯錯誤、明顯噪點。",
+                action: "內部審核清單 //",
+                deep: {
+                    title: "消滅「AI 味」核對表 (Internal Audit)",
+                    body: `
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-10 text-[11px] leading-relaxed">
+                            <div class="p-8 border border-emerald-500/30 bg-emerald-500/5 rounded-3xl">
+                                <h5 class="text-emerald-500 font-black mb-4 uppercase tracking-widest">✅ 准許交付 (Internal Pass)</h5>
+                                <ul class="space-y-4 opacity-70">
+                                    <li>• 核心物體邊緣銳利，無 AI 合成重影</li>
+                                    <li>• 光影方向與背景環境邏輯 100% 自洽</li>
+                                    <li>• 畫面敘事感強烈，具備商業攝影層次感</li>
+                                    <li>• 品牌配色與客戶官方 CI 規範嚴格匹配</li>
+                                </ul>
+                            </div>
+                            <div class="p-8 border border-rose-500/30 bg-rose-500/5 rounded-3xl">
+                                <h5 class="text-rose-500 font-black mb-4 uppercase tracking-widest">❌ 嚴禁交付 (Auto Fail)</h5>
+                                <ul class="space-y-4 opacity-70">
+                                    <li>• 指尖數目錯誤、手部關節出現結構性畸形</li>
+                                    <li>• 內容含有受版權爭議的特定藝術家水印</li>
+                                    <li>• 畫面背景出現顯著的空間扭曲或重力錯誤</li>
+                                    <li>• 解像度低於 4K 或局部出現模糊噪波塊</li>
+                                </ul>
+                            </div>
+                        </div>`
+                }
+            },
+            {
+                title: "啟動行動",
+                sub: "本週指令：整頓結束。即刻開戰。",
+                desc: "停止對技術的空談，開始生成產出。本週全體對齊第一個商場專案。",
+                action: "獲取本週指令 //",
+                deep: {
+                    title: "本週執行指令：Nexus-Alpha-01",
+                    body: `
+                        <div class="p-12 glass-panel rounded-[4rem] text-center border border-emerald-500/30 shadow-2xl relative overflow-hidden">
+                            <div class="absolute inset-0 bg-emerald-500/5"></div>
+                            <h4 class="text-emerald-500 font-black mb-8 uppercase tracking-[0.4em] tech-font relative z-10">戰前指令：WEEK-01</h4>
+                            <div class="space-y-6 text-sm opacity-80 mb-10 text-left max-w-md mx-auto relative z-10 font-medium text-slate-300">
+                                <p>• Jason: 優化雲端算力 API，確保 Cold Boot 推理低於 10 秒。</p>
+                                <p>• Lojai: 完成「科技奢華、極致極簡、數位未來」三套基礎 LoRA。</p>
+                                <p>• Alan: 與阿凡鎖定一個百貨或展覽專案的需求文件，開啟實戰流程測試。</p>
+                            </div>
+                            <div class="w-24 h-0.5 bg-emerald-500 mx-auto opacity-50 relative z-10"></div>
+                            <p class="mt-8 text-[10px] tech-font uppercase opacity-40">One Labs // Protocol Start</p>
+                        </div>`
+                }
+            }
+        ];
+
+        let currentIdx = 0;
+
+        function render() {
+            // 獲取 DOM 元素並進行 null 檢查
+            const sidebarNav = document.getElementById('sidebar-nav');
+            const mobileLinks = document.getElementById('mobile-links');
+            const content = document.getElementById('content-anchor');
+            const label = document.getElementById('page-label');
+            const prog = document.getElementById('progress-bar');
+
+            if (!sidebarNav || !content || !label || !prog) return;
+
+            // 導航渲染
+            const navHTML = protocols.map((p, i) => `
+                <button onclick="goTo(${i})" class="nav-link w-full flex items-center gap-5 px-8 py-5 text-[10px] font-black rounded-2xl transition-all uppercase tracking-widest text-mono ${currentIdx === i ? 'active shadow-xl' : 'hover:bg-white/5 hover:text-white'}">
+                    <span class="opacity-20 font-mono">0${i+1}</span> ${p.title}
+                </button>
+            `).join('');
+            
+            sidebarNav.innerHTML = navHTML;
+            if (mobileLinks) mobileLinks.innerHTML = navHTML;
+
+            const curr = protocols[currentIdx];
+            content.innerHTML = `
+                <div class="section-view active">
+                    <div class="flex items-center gap-4 mb-10">
+                         <div class="h-1 w-16 bg-emerald-500 shadow-[0_0_20px_#10b981]"></div>
+                         <span class="text-emerald-500 font-black tracking-[0.5em] text-[10px] text-mono uppercase">INTERNAL_LOG_0${currentIdx+1}</span>
+                    </div>
+                    
+                    <h2 class="h-hero text-white mb-10 tracking-tighter uppercase leading-[0.9]">${curr.title}</h2>
+                    
+                    <p class="h-sub mb-14 border-l-8 border-emerald-500/30 pl-10">
+                        ${curr.sub}
+                    </p>
+
+                    <div class="max-w-3xl text-slate-400 text-base md:text-lg font-medium leading-relaxed mb-16 ml-10 opacity-80">
+                        ${curr.desc}
+                    </div>
+
+                    <div class="ml-10">
+                        <button onclick="openDeepDive(${currentIdx})" class="group inline-flex items-center gap-5 px-12 py-6 bg-white/5 border border-white/10 rounded-[2.5rem] font-black text-xs tracking-widest uppercase hover:bg-emerald-500 hover:text-black transition-all hover:scale-105 shadow-2xl">
+                            ${curr.action}
+                            <i data-lucide="scan" class="w-5 h-5 group-hover:scale-110 transition-transform"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            label.innerText = `TEAM_LOG_0${currentIdx + 1}`;
+            prog.style.width = `${((currentIdx + 1) / protocols.length) * 100}%`;
+            
+            lucide.createIcons();
+            morphCore(currentIdx);
+
+            const prevBtn = document.getElementById('prev-btn');
+            const nextBtn = document.getElementById('next-btn');
+            if (prevBtn) prevBtn.disabled = currentIdx === 0;
+            if (nextBtn) nextBtn.disabled = currentIdx === protocols.length - 1;
+        }
+
+        // --- INTERACTIVE ACTIONS ---
+        function openDeepDive(idx) {
+            const current = protocols[idx];
+            const modal = document.getElementById('detail-modal');
+            const modalBody = document.getElementById('modal-body');
+            if(!modal || !modalBody) return;
+
+            if(current.deep) {
+                modalBody.innerHTML = `
+                    <div class="flex items-center gap-3 mb-8">
+                        <span class="px-5 py-1.5 bg-emerald-500 text-black text-[9px] font-black rounded-full uppercase tracking-widest shadow-xl">INTERNAL DISCLOSURE</span>
+                    </div>
+                    <h3 class="text-4xl lg:text-7xl font-black text-white mb-10 tracking-tighter uppercase leading-none">${current.deep.title}</h3>
+                    <div class="w-32 h-1 bg-emerald-500 mb-12 shadow-[0_0_20px_#10b981]"></div>
+                    <div class="text-slate-300 leading-loose">${current.deep.body}</div>
+                `;
+            } else {
+                modalBody.innerHTML = `
+                    <h3 class="text-4xl lg:text-7xl font-black text-white mb-10 tracking-tighter uppercase leading-none">${current.title} // 實戰手冊</h3>
+                    <p class='text-slate-500 italic text-center p-24 text-mono uppercase font-black tracking-[0.3em] opacity-40'>Protocols currently being encrypted by Himtos... Full deployment expected in next sync.</p>
+                `;
+            }
+            modal.classList.add('active');
+            lucide.createIcons();
+            if(crystal) crystal.scale.set(1.8, 1.8, 1.8);
+        }
+
+        function goTo(idx) {
+            currentIdx = idx;
+            render();
+            const scrollRoot = document.getElementById('scroll-target');
+            if (scrollRoot) scrollRoot.scrollTo({ top: 0, behavior: 'smooth' });
+            const overlay = document.getElementById('mobile-overlay');
+            if (overlay) overlay.classList.add('hidden');
+        }
+
+        // --- 核心事件綁定 ---
+        document.addEventListener('DOMContentLoaded', () => {
+            initThree();
+            render();
+
+            const closeModal = document.getElementById('close-modal');
+            if (closeModal) {
+                closeModal.onclick = () => {
+                    document.getElementById('detail-modal').classList.remove('active');
+                    if(crystal) crystal.scale.set(1, 1, 1);
+                };
+            }
+
+            const prevBtn = document.getElementById('prev-btn');
+            if (prevBtn) prevBtn.onclick = () => { if(currentIdx > 0) goTo(currentIdx - 1); };
+
+            const nextBtn = document.getElementById('next-btn');
+            if (nextBtn) nextBtn.onclick = () => { if(currentIdx < protocols.length - 1) goTo(currentIdx + 1); };
+
+            const mobileToggle = document.getElementById('mobile-toggle');
+            if (mobileToggle) {
+                mobileToggle.onclick = () => {
+                    const overlay = document.getElementById('mobile-overlay');
+                    if (overlay) overlay.classList.toggle('hidden');
+                };
+            }
+
+            const closeMobile = document.getElementById('close-mobile');
+            if (closeMobile) {
+                closeMobile.onclick = () => {
+                    const overlay = document.getElementById('mobile-overlay');
+                    if (overlay) overlay.classList.add('hidden');
+                };
+            }
+
+            // 滑鼠交互
+            window.addEventListener('mousemove', (e) => {
+                if(crystal) {
+                    const x = (e.clientX / window.innerWidth - 0.5);
+                    const y = (e.clientY / window.innerHeight - 0.5);
+                    crystal.rotation.x += y * 0.01;
+                    crystal.rotation.y += x * 0.01;
+                }
+            });
+
+            // 修正視窗縮放
+            window.addEventListener('resize', () => {
+                if (camera && renderer) {
+                    camera.aspect = window.innerWidth / window.innerHeight;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(window.innerWidth, window.innerHeight);
+                }
+            });
+        });
+    </script>
+</body>
+</html>
